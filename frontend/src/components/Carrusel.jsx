@@ -12,7 +12,7 @@ function FotoArtista({ foto, nombre }) {
         src={foto}
         alt={nombre}
         onError={() => setFallo(true)}
-        className="w-full h-full object-cover opacity-80 hover:opacity-100 transition-opacity duration-300"
+        className="w-full h-full object-cover opacity-90 hover:opacity-100 transition-opacity duration-300"
       />
     );
   }
@@ -83,11 +83,11 @@ const Carrusel = () => {
               <Link
                 to={`/artista/${encodeURIComponent(artist.nombre_usuario)}`}
                 key={`${artist.nombre_usuario}-${index}`}
-                className="relative shrink-0 w-40 md:w-48 h-60 md:h-72 bg-crema/5 rounded-lg overflow-hidden cursor-pointer transform transition-transform duration-300 hover:scale-110 hover:z-10 shadow-2xl block"
+                className="relative shrink-0 w-44 h-44 md:w-56 md:h-56 bg-crema/5 rounded-2xl overflow-hidden cursor-pointer transform transition-transform duration-300 hover:scale-110 hover:z-10 shadow-2xl block"
               >
                 <FotoArtista foto={foto} nombre={artist.nombre_artistico} />
 
-                <div className="absolute bottom-0 left-0 right-0 h-1/2 bg-gradient-to-t from-tinta to-transparent pointer-events-none"></div>
+                <div className="absolute bottom-0 left-0 right-0 h-1/2 bg-gradient-to-t from-tinta/90 via-tinta/40 to-transparent pointer-events-none"></div>
 
                 <div className="absolute bottom-0 left-0 right-0 p-3 pointer-events-none">
                   <h4 className="text-crema font-bold leading-tight drop-shadow-md">

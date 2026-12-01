@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import ImagenArticulo from "./ImagenArticulo";
 import Paginacion from "./Paginacion";
-import ModalConfirmacion from "./ModalConfirmacion";
 import { usePaginacion } from "../utils/paginacion";
 import { useAuth } from "../../context/AuthContext";
 import { useToast } from "../../context/ToastContext";
 import { useCarrito } from "../../context/CarritoContext";
 import { pedirMerch } from "../utils/merch";
 import { formatearPrecio } from "../utils/formularios";
+import PasarelaPago from "./PasarelaPago";
 
 const MAX_POR_CLIC = 10;
 const POR_PAGINA = 8; // 4 columnas x 2 filas en pantallas grandes
@@ -37,10 +37,7 @@ export default function MerchArtista({ artista }) {
   const [mensajes, setMensajes] = useState({}); // id_articulo -> { ok, texto }
   const [orden, setOrden] = useState("destacados");
   const [soloDisponibles, setSoloDisponibles] = useState(false);
-
-  // NUEVO: la compra que está esperando confirmación ({ articulo, cantidad }) y si se está haciendo
-  const [pendiente, setPendiente] = useState(null);
-  const [comprando, setComprando] = useState(false);
+  const [pago, setPago] = useState(null); // { articulo, n } mientras el modal está abierto
 
   // Lo que se muestra: filtrado, ordenado y repartido en páginas
   const filtrados = useMemo(() => {
@@ -113,29 +110,25 @@ export default function MerchArtista({ artista }) {
     }
   }
 
-  // NUEVO, paso 1: "Comprar ahora" solo abre la ventana de confirmación
-  function pedirConfirmacion(a) {
-    setPendiente({ articulo: a, cantidad: cantidadDe(a) });
-  }
+  // "Comprar ahora" abre la pasarela de pago simulada
+  function comprarAhora(a) {
+  setPago({ articulo: a, n: cantidadDe(a) });
+}
 
-  // NUEVO, paso 2: el fan confirmó en la ventana, recién ahora se hace la compra
-  async function comprarAhora() {
-    const { articulo: a, cantidad: n } = pendiente;
-    setComprando(true);
-    try {
-      await pedirMerch("/compras", token, {
-        metodo: "POST",
-        cuerpo: { id_articulo: a.id_articulo, cantidad: n },
-      });
-      navigate("/mis-compras");
-    } catch (e) {
-      avisar(a.id_articulo, false, e.message);
-      cargar(); // el stock pudo haber cambiado
-      setPendiente(null);
-    } finally {
-      setComprando(false);
-    }
+async function confirmarPago() {
+  const { articulo, n } = pago;
+  try {
+    const [compra] = await pedirMerch("/compras", token, {
+      metodo: "POST",
+      cuerpo: { id_articulo: articulo.id_articulo, cantidad: n },
+    });
+    await pedirMerch(`/compras/${compra.id_compra}/pagar`, token, { metodo: "PUT" });
+    navigate("/mis-compras");
+  } catch (e) {
+    cargar(); // el stock pudo haber cambiado
+    throw e;  // el modal muestra el error
   }
+}
 
   return (
     <section id="merch" className="space-y-4 scroll-mt-24">
@@ -260,7 +253,7 @@ export default function MerchArtista({ artista }) {
                       </label>
                       <div className="flex flex-col gap-2">
                         <button
-                          onClick={() => pedirConfirmacion(a)}
+                          onClick={() => comprarAhora(a)}
                           className="w-full bg-fucsia hover:bg-chicle text-tinta font-bold py-2 rounded-full transition text-sm"
                         >
                           Comprar ahora
@@ -310,21 +303,12 @@ export default function MerchArtista({ artista }) {
         anclaId="merch"
       />
 
-      {/* NUEVO: ventana de confirmación de la compra */}
-      <ModalConfirmacion
-        abierto={Boolean(pendiente)}
-        titulo="Confirmar compra"
-        mensaje={
-          pendiente
-            ? `¿Comprar ${pendiente.cantidad} × ${pendiente.articulo.nombre} por ${formatearPrecio(
-                pendiente.articulo.precio * pendiente.cantidad,
-              )}? La compra queda con el pago pendiente: la pagás desde Mis compras en el plazo de 1 semana.`
-            : ""
-        }
-        textoConfirmar="Comprar"
-        procesando={comprando}
-        onConfirmar={comprarAhora}
-        onCancelar={() => setPendiente(null)}
+      <PasarelaPago
+        abierto={!!pago}
+        total={pago ? pago.articulo.precio * pago.n : 0}
+        resumen={pago ? `${pago.n} × ${pago.articulo.nombre}` : ""}
+        onCerrar={() => setPago(null)}
+        onAprobado={confirmarPago}
       />
     </section>
   );

@@ -14,6 +14,18 @@ import { descargarICS } from "../utils/calendario";
 import { EsqueletoLista } from "../components/Esqueleto";
 import { textoEntradas } from "../utils/reservas";
 
+const sinTildes = (t) =>
+  String(t ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+const ORDENES = {
+  defecto: "Por defecto",
+  cercana: "Fecha más cercana",
+  lejana: "Fecha más lejana",
+};
+
 const POR_PAGINA = 6; // 3 columnas x 2 filas en pantallas grandes
 
 const PESTANAS = [
@@ -186,6 +198,8 @@ const MisReservas = () => {
   const [reservas, setReservas] = useState([]);
   const [loading, setLoading] = useState(true);
   const [pestana, setPestana] = useState(null); // null = todavía no se eligió una
+  const [texto, setTexto] = useState("");
+  const [orden, setOrden] = useState("defecto");
   const { token } = useAuth();
   const toast = useToast();
 
@@ -232,12 +246,30 @@ const MisReservas = () => {
   // Próximas: la más cercana primero. Pasadas y canceladas: la más reciente primero.
   const grupos = useMemo(() => {
     const g = { proximas: [], pasadas: [], canceladas: [] };
-    for (const r of reservas) g[categoria(r, hoy)].push(r);
+    const buscado = sinTildes(texto.trim());
+    for (const r of reservas) {
+      // Búsqueda: por evento, lugar o ciudad
+      if (
+        buscado &&
+        !sinTildes([r.evento_nombre, r.lugar, r.ciudad].join(" ")).includes(
+          buscado,
+        )
+      )
+        continue;
+      g[categoria(r, hoy)].push(r);
+    }
     g.proximas.sort((a, b) => a.evento_fecha.localeCompare(b.evento_fecha));
     g.pasadas.sort((a, b) => b.evento_fecha.localeCompare(a.evento_fecha));
     g.canceladas.sort((a, b) => b.evento_fecha.localeCompare(a.evento_fecha));
+    if (orden !== "defecto") {
+      const fn =
+        orden === "cercana"
+          ? (a, b) => a.evento_fecha.localeCompare(b.evento_fecha)
+          : (a, b) => b.evento_fecha.localeCompare(a.evento_fecha);
+      for (const k of Object.keys(g)) g[k].sort(fn);
+    }
     return g;
-  }, [reservas, hoy]);
+  }, [reservas, hoy, texto, orden]);
 
   // Si no eligió pestaña, se abre la primera que tenga algo
   const activa =
@@ -248,6 +280,14 @@ const MisReservas = () => {
     (s, r) => (categoria(r, hoy) === "proximas" ? s + (r.cantidad ?? 1) : s),
     0,
   );
+
+  const hayFiltros = texto !== "" || orden !== "defecto";
+
+  function limpiarFiltros() {
+    setTexto("");
+    setOrden("defecto");
+    pag.setPagina(1);
+  }
 
   function elegir(id) {
     setPestana(id);
@@ -287,6 +327,48 @@ const MisReservas = () => {
           </div>
         ) : (
           <>
+            <div className="flex flex-wrap items-center gap-3 mb-4 text-sm">
+              <label className="flex-grow min-w-[12rem]">
+                <span className="sr-only">Buscar por evento, lugar o ciudad</span>
+                <input
+                  type="search"
+                  value={texto}
+                  onChange={(e) => {
+                    setTexto(e.target.value);
+                    pag.setPagina(1);
+                  }}
+                  placeholder="Buscar por evento, lugar o ciudad"
+                  className="w-full px-4 py-2 rounded-full bg-crema/10 border border-crema/25 text-crema placeholder:text-crema/50 focus:outline-none focus:border-fucsia"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-crema/80">
+                Ordenar
+                <select
+                  value={orden}
+                  onChange={(e) => {
+                    setOrden(e.target.value);
+                    pag.setPagina(1);
+                  }}
+                  className="px-3 py-2 rounded-full bg-crema/10 border border-crema/25 text-crema"
+                >
+                  {Object.entries(ORDENES).map(([id, t]) => (
+                    <option key={id} value={id}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {hayFiltros && (
+                <button
+                  type="button"
+                  onClick={limpiarFiltros}
+                  className="font-bold text-cielo hover:text-crema"
+                >
+                  Limpiar filtros
+                </button>
+              )}
+            </div>
+
             <div
               role="tablist"
               aria-label="Estado de las entradas"
@@ -319,7 +401,9 @@ const MisReservas = () => {
             <div id="lista-reservas" className="scroll-mt-28">
               {lista.length === 0 ? (
                 <p className="bg-crema/5 border border-crema/20 rounded-2xl p-8 text-center text-crema/70">
-                  {PESTANAS.find((p) => p.id === activa).vacio}
+                  {texto
+                    ? "No hay entradas que coincidan con la búsqueda."
+                    : PESTANAS.find((p) => p.id === activa).vacio}
                 </p>
               ) : (
                 <>
