@@ -57,4 +57,24 @@ async function vencerComprasSeguro() {
   }
 }
 
-module.exports = { devolverStock, vencerCompras, vencerComprasSeguro };
+// Las compras se devuelven siempre con el mismo formato, con sus artículos adentro
+const SELECT_COMPRA = `
+  SELECT c.id_compra, c.nombre_usuario, c.nombre_artista, ar.nombre_artistico,
+         c.estado, c.total::float8 AS total, c.fecha, c.fecha_vencimiento,
+         COALESCE((SELECT json_agg(json_build_object(
+                            'id_articulo', i.id_articulo,
+                            'nombre', i.nombre,
+                            'precio_unitario', i.precio_unitario::float8,
+                            'cantidad', i.cantidad) ORDER BY i.nombre)
+                     FROM compra_item i WHERE i.id_compra = c.id_compra),
+                  '[]'::json) AS items,
+         -- el último pago de la compra (aprobado o ya reembolsado), si lo hay
+         (SELECT json_build_object('referencia', p.referencia, 'marca', p.marca,
+                                   'ultimos4', p.ultimos4, 'estado', p.estado)
+            FROM pago p
+           WHERE p.id_compra = c.id_compra AND p.estado IN ('aprobado', 'reembolsado')
+           ORDER BY p.id_pago DESC LIMIT 1) AS pago
+    FROM compra c
+    JOIN artista ar ON ar.nombre_usuario = c.nombre_artista`;
+
+module.exports = { devolverStock, vencerCompras, vencerComprasSeguro, SELECT_COMPRA };

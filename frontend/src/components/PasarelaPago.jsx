@@ -1,22 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { formatearPrecio } from "../utils/formularios";
 
-// Pasarela de pago SIMULADA (solo para la defensa): no se envía ni se guarda
-// ningún dato de la tarjeta. Solo valida el formato y espera un momento, como
-// una pasarela real.
-//
+// Pasarela de pago SIMULADA (solo para la demo): no se cobra nada de verdad.
+// El formulario valida el formato para dar aviso rápido, pero quien aprueba o
+// rechaza el pago es el servidor
+
 // Tarjetas de prueba:
 //   4242 4242 4242 4242  -> aprobada
-//   4000 0000 0000 0002  -> rechazada
-//
-// Props:
-//   abierto     boolean
-//   total       número a mostrar
-//   resumen     texto corto, ej. "2 × Remera Morat"
-//   onCerrar    () => void
-//   onAprobado  async () => void   se ejecuta cuando el pago "se aprueba"
-//                                  (acá se crea/paga la compra en el backend)
-const RECHAZADA = "4000000000000002";
+//   4000 0000 0000 0002  -> rechazada por el banco
+//   4000 0000 0000 9995  -> fondos insuficientes
 
 const soloDigitos = (t) => t.replace(/\D/g, "");
 const formatearNumero = (t) =>
@@ -37,13 +29,24 @@ function vencimientoValido(v) {
   const anio = 2000 + Number(m[2]);
   if (mes < 1 || mes > 12) return false;
   const hoy = new Date();
-  return anio > hoy.getFullYear() || (anio === hoy.getFullYear() && mes >= hoy.getMonth() + 1);
+  return (
+    anio > hoy.getFullYear() ||
+    (anio === hoy.getFullYear() && mes >= hoy.getMonth() + 1)
+  );
 }
 
 const CAMPO =
   "w-full px-4 py-2.5 rounded-xl bg-crema/10 border border-crema/25 text-crema placeholder:text-crema/40 focus:outline-none focus:border-fucsia";
 
-export default function PasarelaPago({ abierto, total, resumen, onCerrar, onAprobado }) {
+export default function PasarelaPago({
+  abierto,
+  total,
+  resumen,
+  mensajeListo = "Tu pago se registró correctamente.",
+  onCerrar,
+  onPagar,
+  onListo,
+}) {
   const [titular, setTitular] = useState("");
   const [numero, setNumero] = useState("");
   const [vence, setVence] = useState("");
@@ -81,28 +84,39 @@ export default function PasarelaPago({ abierto, total, resumen, onCerrar, onApro
     setError("");
 
     const digitos = soloDigitos(numero);
-    if (titular.trim().length < 3) return setError("Ingresá el nombre del titular");
-    if (digitos.length !== 16) return setError("El número de tarjeta debe tener 16 dígitos");
-    if (!vencimientoValido(vence)) return setError("La fecha de vencimiento no es válida");
-    if (!/^\d{3}$/.test(cvv)) return setError("El código de seguridad debe tener 3 dígitos");
+    if (titular.trim().length < 3)
+      return setError("Ingresá el nombre del titular");
+    if (digitos.length !== 16)
+      return setError("El número de tarjeta debe tener 16 dígitos");
+    if (!vencimientoValido(vence))
+      return setError("La fecha de vencimiento no es válida");
+    if (!/^\d{3}$/.test(cvv))
+      return setError("El código de seguridad debe tener 3 dígitos");
 
     setPaso("procesando");
-    await esperar(1800); // "hablando con el banco"
+    // El pago lo hace el servidor; la espera mínima evita un parpadeo si responde muy rápido
+    const [fallo] = await Promise.all([
+      onPagar({
+        titular: titular.trim(),
+        numero: digitos,
+        vencimiento: vence,
+        cvv,
+      }).then(
+        () => null,
+        (err) => err,
+      ),
+      esperar(1200),
+    ]);
 
-    if (digitos === RECHAZADA) {
+    if (fallo) {
       setPaso("formulario");
-      return setError("El banco rechazó la tarjeta. Probá con otra.");
+      return setError(fallo.message || "No pudimos completar el pago");
     }
 
-    try {
-      await onAprobado();
-      setPaso("listo");
-      await esperar(1200);
-      onCerrar();
-    } catch (err) {
-      setPaso("formulario");
-      setError(err.message || "No pudimos completar la compra");
-    }
+    setPaso("listo");
+    await esperar(1400);
+    onCerrar();
+    onListo?.();
   }
 
   return (
@@ -116,13 +130,15 @@ export default function PasarelaPago({ abierto, total, resumen, onCerrar, onApro
         role="dialog"
         aria-modal="true"
         aria-labelledby="titulo-pago"
-        className="w-full max-w-md bg-tinta border border-crema/25 rounded-2xl p-6 text-crema shadow-xl"
+        className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-tinta border border-crema/25 rounded-2xl p-6 text-crema shadow-xl"
       >
         {paso === "listo" ? (
           <div className="text-center py-8 space-y-3" role="status">
-            <p className="text-5xl text-sol" aria-hidden="true">✓</p>
+            <p className="text-5xl text-sol" aria-hidden="true">
+              ✓
+            </p>
             <h2 className="text-2xl font-black">¡Pago aprobado!</h2>
-            <p className="text-crema/70">Te llevamos a tus compras…</p>
+            <p className="text-crema/70">{mensajeListo}</p>
           </div>
         ) : (
           <form onSubmit={pagar} className="space-y-4" noValidate>
@@ -131,12 +147,15 @@ export default function PasarelaPago({ abierto, total, resumen, onCerrar, onApro
                 Pagar con <span className="text-fucsia">tarjeta</span>
               </h2>
               <p className="text-sm text-crema/70 mt-1">{resumen}</p>
-              <p className="text-sol font-black text-2xl mt-1">{formatearPrecio(total)}</p>
+              <p className="text-sol font-black text-2xl mt-1">
+                {formatearPrecio(total)}
+              </p>
             </div>
 
             <p className="text-xs px-3 py-2 rounded-xl bg-sol/15 border border-sol text-sol">
-              Simulación para la demo: no se cobra nada ni se guardan datos.
-              Aprobada: 4242 4242 4242 4242 · Rechazada: 4000 0000 0000 0002
+              Simulación para la demo: no se cobra nada y no se guarda el número
+              de la tarjeta. Aprobada: 4242 4242 4242 4242 · Rechazada: 4000
+              0000 0000 0002 · Sin fondos: 4000 0000 0000 9995
             </p>
 
             <label className="block text-sm font-bold">
@@ -168,7 +187,9 @@ export default function PasarelaPago({ abierto, total, resumen, onCerrar, onApro
                 Vencimiento
                 <input
                   value={vence}
-                  onChange={(e) => setVence(formatearVencimiento(e.target.value))}
+                  onChange={(e) =>
+                    setVence(formatearVencimiento(e.target.value))
+                  }
                   inputMode="numeric"
                   autoComplete="cc-exp"
                   placeholder="MM/AA"
@@ -179,7 +200,9 @@ export default function PasarelaPago({ abierto, total, resumen, onCerrar, onApro
                 CVV
                 <input
                   value={cvv}
-                  onChange={(e) => setCvv(soloDigitos(e.target.value).slice(0, 3))}
+                  onChange={(e) =>
+                    setCvv(soloDigitos(e.target.value).slice(0, 3))
+                  }
                   inputMode="numeric"
                   autoComplete="cc-csc"
                   placeholder="123"
@@ -208,7 +231,9 @@ export default function PasarelaPago({ abierto, total, resumen, onCerrar, onApro
                 disabled={paso === "procesando"}
                 className="flex-1 bg-fucsia hover:bg-chicle text-tinta py-2.5 rounded-full font-bold transition disabled:opacity-70"
               >
-                {paso === "procesando" ? "Procesando pago…" : `Pagar ${formatearPrecio(total)}`}
+                {paso === "procesando"
+                  ? "Procesando pago…"
+                  : `Pagar ${formatearPrecio(total)}`}
               </button>
             </div>
           </form>

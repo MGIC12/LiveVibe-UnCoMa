@@ -122,8 +122,6 @@ module.exports = [
       { nombre: "Paulo Londra - Entre Cielos (Madrid)", ciudad: "Madrid", pais: "España", lugar: "Movistar Arena", fecha: "2027-03-21", hora: "20:30", cant: 15000, precio: 80000, gira: "Entre Cielos" },
       { nombre: "Paulo Londra - Entre Cielos (Valencia)", ciudad: "Valencia", pais: "España", lugar: "Roig Arena", fecha: "2027-03-25", hora: "21:00", cant: 15000, precio: 80000, gira: "Entre Cielos" },
       { nombre: "Paulo Londra - Entre Cielos (Quito)", ciudad: "Quito", pais: "Ecuador", lugar: "Estadio Olímpico Atahualpa", fecha: "2027-06-05", cant: 30000, precio: 45000, gira: "Entre Cielos" },
-      // Opcional, PASADO real en Argentina (entradas desde $55.000):
-      { nombre: "Paulo Londra - Movistar Arena", ciudad: "Buenos Aires", lugar: "Movistar Arena", fecha: "2026-11-28", hora: "21:00", cant: 15000, precio: 55000 },
 
     ],
   },
@@ -166,8 +164,6 @@ module.exports = [
          // VERIFICAR los precios (no los encontré)
       { nombre: "Silvestre Dangond - El Baile de Todos (Sugar Land)", ciudad: "Sugar Land", pais: "Estados Unidos", lugar: "Smart Financial Centre", fecha: "2026-12-11", hora: "20:00", cant: 6400, precio: 120000, gira: "El Baile de Todos" },
       { nombre: "Silvestre Dangond - Festival de Viña del Mar 2027", ciudad: "Viña del Mar", pais: "Chile", lugar: "Quinta Vergara", fecha: "2027-02-22", cant: 15000, precio: 100000 },
-      // Opcional, PASADO real en Argentina (entradas desde $70.000):
-      { nombre: "Silvestre Dangond - Movistar Arena", ciudad: "Buenos Aires", lugar: "Movistar Arena", fecha: "2026-05-22", hora: "21:00", cant: 15000, precio: 70000, gira: "El Baile de Todos" },
     ],
   },
   {

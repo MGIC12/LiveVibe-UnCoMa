@@ -13,6 +13,8 @@ import { primeraMayuscula } from "../utils/tiempo";
 import { descargarICS } from "../utils/calendario";
 import { EsqueletoLista } from "../components/Esqueleto";
 import { textoEntradas } from "../utils/reservas";
+import PasarelaPago from "../components/PasarelaPago";
+import { pagarConTarjeta, textoTarjeta, minutosYSegundos } from "../utils/pagos";
 
 const sinTildes = (t) =>
   String(t ?? "")
@@ -46,6 +48,10 @@ const PESTANAS = [
   },
 ];
 
+// Las reservas viejas no guardaron el total: se calcula con el precio de la entrada
+const totalDe = (r) =>
+  r.total > 0 ? r.total : (r.precio ?? 0) * (r.cantidad ?? 1);
+
 // En cuál de las tres pestañas va cada reserva
 function categoria(r, hoy) {
   if (r.estado === "cancelada" || r.evento_estado === "cancelado")
@@ -58,13 +64,15 @@ function EtiquetaEstado({ r }) {
   const texto =
     r.evento_estado === "cancelado"
       ? "Evento cancelado"
-      : primeraMayuscula(r.estado);
+      : r.estado === "pendiente"
+        ? "Pendiente de pago"
+        : primeraMayuscula(r.estado);
   return (
     <span
       className={`px-3 py-1 text-xs font-bold uppercase rounded-full border backdrop-blur-sm ${
         cancelado
           ? "bg-tinta/80 text-mandarina border-mandarina"
-          : r.estado === "asistió"
+          : r.estado === "asistió" || r.estado === "pendiente"
             ? "bg-tinta/80 text-sol border-sol"
             : "bg-tinta/80 text-cielo border-cielo"
       }`}
@@ -74,11 +82,13 @@ function EtiquetaEstado({ r }) {
   );
 }
 
-function TarjetaEntrada({ r, hoy, onCancelar }) {
+function TarjetaEntrada({ r, hoy, restante, onCancelar, onPagar }) {
   const eventoCancelado = r.evento_estado === "cancelado";
   const reservaCancelada = r.estado === "cancelada";
   const puedeCancelar =
     !reservaCancelada && !eventoCancelado && r.evento_fecha >= hoy;
+  const porPagar = r.estado === "pendiente" && puedeCancelar;
+  const totalPagar = totalDe(r);
   const fecha = new Date(`${r.evento_fecha}T00:00:00`);
   const cantidad = r.cantidad ?? 1;
   const lugar = [r.lugar, r.ciudad].filter(Boolean).join(", ");
@@ -152,7 +162,7 @@ function TarjetaEntrada({ r, hoy, onCancelar }) {
           {r.precio != null && (
             <p className="text-right">
               <span className="block text-sol font-black text-lg leading-none">
-                {formatearPrecio(r.precio * cantidad)}
+                {formatearPrecio(totalPagar)}
               </span>
               {cantidad > 1 && (
                 <span className="text-[11px] text-crema/60">
@@ -163,7 +173,41 @@ function TarjetaEntrada({ r, hoy, onCancelar }) {
           )}
         </div>
 
-        {puedeCancelar && (
+        {r.pago && (
+          <p
+            className={`text-xs ${r.pago.estado === "reembolsado" ? "text-crema/60" : "text-cielo"}`}
+          >
+            {r.pago.estado === "reembolsado"
+              ? `Reembolsada a ${textoTarjeta(r.pago)}`
+              : `✓ Pagada con ${textoTarjeta(r.pago)}`}
+            {r.pago.referencia && ` · Op. ${r.pago.referencia}`}
+          </p>
+        )}
+
+        {porPagar && (
+          <div className="space-y-2">
+            <p className="text-sol text-sm font-semibold">
+              ⏳ Pagá en {minutosYSegundos(restante ?? 0)} o la reserva se
+              cancela sola.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => onPagar(r)}
+                className="bg-fucsia hover:bg-chicle text-tinta font-bold py-2 rounded-full transition text-sm"
+              >
+                Pagar {formatearPrecio(totalPagar)}
+              </button>
+              <button
+                onClick={() => onCancelar(r)}
+                className="border border-mandarina text-mandarina hover:bg-mandarina hover:text-tinta font-bold py-2 rounded-full transition text-sm"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {puedeCancelar && !porPagar && (
           <div className="grid grid-cols-2 gap-2">
             <button
               onClick={() =>
@@ -182,7 +226,7 @@ function TarjetaEntrada({ r, hoy, onCancelar }) {
               📅 Calendario
             </button>
             <button
-              onClick={() => onCancelar(r.id_reserva)}
+              onClick={() => onCancelar(r)}
               className="border border-mandarina text-mandarina hover:bg-mandarina hover:text-tinta font-bold py-2 rounded-full transition text-sm"
             >
               Cancelar
@@ -200,6 +244,11 @@ const MisReservas = () => {
   const [pestana, setPestana] = useState(null); // null = todavía no se eligió una
   const [texto, setTexto] = useState("");
   const [orden, setOrden] = useState("defecto");
+  const [aPagar, setAPagar] = useState(null); // reserva en la pasarela
+  // Cuenta regresiva de las reservas por pagar: el servidor manda los segundos que
+  // quedaban al cargar, y acá se descuenta lo que pasó desde entonces
+  const [cargadoEn, setCargadoEn] = useState(() => Date.now());
+  const [ahora, setAhora] = useState(() => Date.now());
   const { token } = useAuth();
   const toast = useToast();
 
@@ -208,7 +257,11 @@ const MisReservas = () => {
       const res = await fetch(`${API}/api/reservas/mis-reservas`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (res.ok) setReservas(await res.json());
+      if (res.ok) {
+        setReservas(await res.json());
+        setCargadoEn(Date.now());
+        setAhora(Date.now());
+      }
     } catch (error) {
       console.error("Error al cargar reservas:", error);
     } finally {
@@ -220,8 +273,45 @@ const MisReservas = () => {
     cargarReservas();
   }, [cargarReservas]);
 
-  const handleCancelar = async (id) => {
-    if (!window.confirm("¿Estás seguro de cancelar esta reserva?")) return;
+  const restanteDe = (r) =>
+    Math.max(0, (r.segundos_para_pagar ?? 0) - (ahora - cargadoEn) / 1000);
+  const hayPendientes = reservas.some((r) => r.estado === "pendiente");
+
+  // El reloj corre solo mientras haya reservas por pagar
+  useEffect(() => {
+    if (!hayPendientes) return;
+    const reloj = setInterval(() => setAhora(Date.now()), 1000);
+    return () => clearInterval(reloj);
+  }, [hayPendientes]);
+
+  // Cuando se acaba el tiempo de la primera en vencer, se vuelve a pedir la lista:
+  // el servidor ya la canceló y las entradas volvieron al stock
+  useEffect(() => {
+    const segundos = reservas
+      .filter((r) => r.estado === "pendiente")
+      .map((r) => r.segundos_para_pagar ?? 0);
+    if (segundos.length === 0) return;
+    const espera = setTimeout(cargarReservas, (Math.min(...segundos) + 1) * 1000);
+    return () => clearTimeout(espera);
+  }, [reservas, cargarReservas]);
+
+  async function pagar(tarjeta) {
+    try {
+      await pagarConTarjeta("reserva", aPagar.id_reserva, tarjeta, token);
+    } finally {
+      cargarReservas(); // si venció o cambió, la lista se actualiza igual
+    }
+  }
+
+  const handleCancelar = async (r) => {
+    const id = r.id_reserva;
+    const mensaje =
+      r.estado === "pendiente"
+        ? "¿Cancelar esta reserva? Todavía no pagaste, así que no se te cobra nada."
+        : r.total > 0
+          ? `¿Cancelar esta reserva? Te reembolsamos ${formatearPrecio(r.total)}.`
+          : "¿Estás seguro de cancelar esta reserva?";
+    if (!window.confirm(mensaje)) return;
 
     try {
       const res = await fetch(`${API}/api/reservas/${id}/cancelar`, {
@@ -230,7 +320,11 @@ const MisReservas = () => {
       });
       const data = await res.json();
       if (res.ok) {
-        toast.exito("Reserva cancelada.");
+        toast.exito(
+          data.reembolso > 0
+            ? `Reserva cancelada. Te reembolsamos ${formatearPrecio(data.reembolso)}.`
+            : "Reserva cancelada.",
+        );
         cargarReservas(); // Recargar la lista
       } else {
         toast.error(data.error || "No se pudo cancelar la reserva.");
@@ -276,10 +370,17 @@ const MisReservas = () => {
     pestana ?? PESTANAS.find((p) => grupos[p.id].length > 0)?.id ?? "proximas";
   const lista = grupos[activa];
   const pag = usePaginacion(lista, POR_PAGINA);
+  // Las entradas por pagar todavía no cuentan como tuyas: se avisan aparte
   const total = reservas.reduce(
-    (s, r) => (categoria(r, hoy) === "proximas" ? s + (r.cantidad ?? 1) : s),
+    (s, r) =>
+      categoria(r, hoy) === "proximas" && r.estado !== "pendiente"
+        ? s + (r.cantidad ?? 1)
+        : s,
     0,
   );
+  const porPagar = reservas.filter(
+    (r) => r.estado === "pendiente" && categoria(r, hoy) === "proximas",
+  ).length;
 
   const hayFiltros = texto !== "" || orden !== "defecto";
 
@@ -306,6 +407,13 @@ const MisReservas = () => {
             {!loading && total > 0 && (
               <p className="text-crema/70 mt-1">
                 Tenés {textoEntradas(total)} para próximos shows.
+              </p>
+            )}
+            {!loading && porPagar > 0 && (
+              <p className="text-sol mt-1 font-semibold">
+                {porPagar === 1
+                  ? "Tenés 1 reserva por pagar."
+                  : `Tenés ${porPagar} reservas por pagar.`}
               </p>
             )}
           </div>
@@ -413,7 +521,9 @@ const MisReservas = () => {
                         key={r.id_reserva}
                         r={r}
                         hoy={hoy}
+                        restante={restanteDe(r)}
                         onCancelar={handleCancelar}
+                        onPagar={setAPagar}
                       />
                     ))}
                   </div>
@@ -434,6 +544,19 @@ const MisReservas = () => {
         )}
       </main>
       <Footer />
+
+      <PasarelaPago
+        abierto={!!aPagar}
+        total={aPagar ? totalDe(aPagar) : 0}
+        resumen={
+          aPagar
+            ? `${textoEntradas(aPagar.cantidad ?? 1)} · ${aPagar.evento_nombre}`
+            : ""
+        }
+        mensajeListo="Tu reserva quedó confirmada."
+        onCerrar={() => setAPagar(null)}
+        onPagar={pagar}
+      />
     </div>
   );
 };

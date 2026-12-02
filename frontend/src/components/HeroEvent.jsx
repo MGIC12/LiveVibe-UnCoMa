@@ -7,6 +7,8 @@ import SelectorCantidad from "./SelectorCantidad";
 import { maximoReservable, textoEntradas } from "../utils/reservas";
 import ImagenEvento from "./ImagenEvento";
 import { primeraMayuscula } from "../utils/tiempo";
+import PasarelaPago from "./PasarelaPago";
+import { pagarConTarjeta } from "../utils/pagos";
 
 const HeroEvent = () => {
   const { usuario, token } = useAuth();
@@ -21,6 +23,9 @@ const HeroEvent = () => {
   const [cantidad, setCantidad] = useState(1);
   const [reservadas, setReservadas] = useState(1);
   const [error, setError] = useState("");
+  // Reserva creada que falta pagar, y si la pasarela está abierta
+  const [porPagar, setPorPagar] = useState(null);
+  const [pagando, setPagando] = useState(false);
 
   useEffect(() => {
     let activo = true;
@@ -81,13 +86,27 @@ const HeroEvent = () => {
         throw new Error(data.error || "No se pudo procesar la reserva");
 
       setReservadas(cantidad);
-      setReservado(true);
+      if (data.requiere_pago) {
+        // Con entradas de pago, la reserva se confirma recién al pagar
+        setPorPagar({
+          id_reserva: data.reserva.id_reserva,
+          total: data.reserva.total,
+          minutos: data.minutos_para_pagar,
+        });
+        setPagando(true);
+      } else {
+        setReservado(true);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
       setReservando(false);
     }
   };
+
+  async function pagar(tarjeta) {
+    await pagarConTarjeta("reserva", porPagar.id_reserva, tarjeta, token);
+  }
 
   if (cargando) {
     return (
@@ -141,6 +160,26 @@ const HeroEvent = () => {
           className="font-bold text-crema hover:text-sol underline underline-offset-4 transition"
         >
           Ver mis entradas
+        </Link>
+      </div>
+    );
+  } else if (porPagar) {
+    accionReserva = (
+      <div className="flex flex-wrap items-center gap-4 bg-tinta/80 backdrop-blur-sm rounded-full px-6 py-3">
+        <span className="font-bold text-sol">
+          ⏳ Reserva pendiente de pago ({textoEntradas(reservadas)})
+        </span>
+        <button
+          onClick={() => setPagando(true)}
+          className="font-bold bg-fucsia hover:bg-chicle text-tinta px-5 py-1.5 rounded-full transition"
+        >
+          Pagar {formatearPrecio(porPagar.total)}
+        </button>
+        <Link
+          to="/mis-reservas"
+          className="font-bold text-crema hover:text-sol underline underline-offset-4 transition"
+        >
+          Mis entradas
         </Link>
       </div>
     );
@@ -255,6 +294,19 @@ const HeroEvent = () => {
           </p>
         )}
       </div>
+
+      <PasarelaPago
+        abierto={pagando}
+        total={porPagar?.total ?? 0}
+        resumen={`${textoEntradas(reservadas)} · ${eventoDestacado.nombre} (tenés ${porPagar?.minutos ?? 15} minutos para pagar)`}
+        mensajeListo="Tu reserva quedó confirmada."
+        onCerrar={() => setPagando(false)}
+        onPagar={pagar}
+        onListo={() => {
+          setPorPagar(null);
+          setReservado(true);
+        }}
+      />
     </header>
   );
 };

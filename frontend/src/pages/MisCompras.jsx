@@ -14,6 +14,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useToast } from "../../context/ToastContext";
 import { ESTADOS_COMPRA, fechaLarga, pedirMerch } from "../utils/merch";
 import { formatearPrecio } from "../utils/formularios";
+import { pagarConTarjeta, textoTarjeta } from "../utils/pagos";
 
 const POR_PAGINA = 5;
 
@@ -56,12 +57,10 @@ export default function MisCompras() {
     pag.setPagina(1);
   }
 
-  // Lo llama la pasarela cuando el pago "se aprueba"
-  async function confirmarPago() {
+  // Lo llama la pasarela: el pago lo aprueba o rechaza el servidor
+  async function pagar(tarjeta) {
     try {
-      await pedirMerch(`/compras/${aPagar.id_compra}/pagar`, token, {
-        metodo: "PUT",
-      });
+      await pagarConTarjeta("compra", aPagar.id_compra, tarjeta, token);
     } finally {
       cargar(); // si venció o cambió, la lista se actualiza igual
     }
@@ -70,10 +69,14 @@ export default function MisCompras() {
   async function cancelar() {
     setCancelando(true);
     try {
-      await pedirMerch(`/compras/${aCancelar.id_compra}/cancelar`, token, {
+      const r = await pedirMerch(`/compras/${aCancelar.id_compra}/cancelar`, token, {
         metodo: "PUT",
       });
-      toast.exito("Compra cancelada.");
+      toast.exito(
+        r.reembolso > 0
+          ? `Compra cancelada. Te reembolsamos ${formatearPrecio(r.reembolso)}.`
+          : "Compra cancelada.",
+      );
     } catch (e) {
       toast.error(e.message);
     } finally {
@@ -194,6 +197,17 @@ export default function MisCompras() {
                         </span>
                       </div>
 
+                      {c.pago && (
+                        <p
+                          className={`text-sm ${c.pago.estado === "reembolsado" ? "text-crema/60" : "text-cielo"}`}
+                        >
+                          {c.pago.estado === "reembolsado"
+                            ? `Reembolsada a ${textoTarjeta(c.pago)}`
+                            : `✓ Pagada con ${textoTarjeta(c.pago)}`}
+                          {c.pago.referencia && ` · Op. ${c.pago.referencia}`}
+                        </p>
+                      )}
+
                       {c.estado === "pago_pendiente" && (
                         <div className="space-y-2">
                           {c.fecha_vencimiento && (
@@ -267,7 +281,7 @@ export default function MisCompras() {
         }
         mensajeListo="Tu compra pasa a preparación."
         onCerrar={() => setAPagar(null)}
-        onAprobado={confirmarPago}
+        onPagar={pagar}
       />
 
       <ModalConfirmacion
@@ -275,7 +289,7 @@ export default function MisCompras() {
         titulo="Cancelar compra"
         mensaje={
           aCancelar
-            ? `¿Cancelar la compra #${aCancelar.id_compra}? Los artículos vuelven al stock.`
+            ? `¿Cancelar la compra #${aCancelar.id_compra}? Los artículos vuelven al stock${aCancelar.estado === "en_preparacion" ? " y te reembolsamos el pago" : ""}.`
             : ""
         }
         textoConfirmar="Cancelar compra"
