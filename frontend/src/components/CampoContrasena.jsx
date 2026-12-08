@@ -28,7 +28,7 @@ export default function CampoContrasena({
           onChange={onChange}
           autoComplete={autoComplete}
           required
-          className="w-full pl-12 pr-12 py-3.5 rounded-xl bg-neutral-800/50 border border-neutral-700 text-crema focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-all placeholder:text-crema/30"
+          className="w-full pl-4 pr-12 py-3.5 rounded-xl bg-crema/10 border border-crema/25 text-crema focus:outline-none focus:ring-2 focus:ring-cielo focus:border-transparent transition-all placeholder:text-crema/40"
         />
 
         <button

@@ -179,6 +179,26 @@ export default function Perfil() {
                 </span>
               </div>
 
+              {esFan && (
+                <div>
+                  <label
+                    htmlFor="cancion-favorita"
+                    className="block text-sm font-bold text-crema/80 mb-2"
+                  >
+                    Canción favorita
+                  </label>
+                  <input
+                    id="cancion-favorita"
+                    type="text"
+                    value={cancion}
+                    onChange={(e) => setCancion(e.target.value)}
+                    maxLength={100}
+                    placeholder="Ej: Besos en Guerra - Morat"
+                    className="w-full px-4 py-3 rounded-xl bg-crema/10 border border-crema/25 text-crema placeholder-crema/60 focus:outline-none focus:ring-2 focus:ring-cielo transition-all text-sm"
+                  />
+                </div>
+              )}
+
               {(esFan || esArtista) && (
                 <Link
                   to={
@@ -186,7 +206,7 @@ export default function Perfil() {
                       ? `/artista/${encodeURIComponent(usuario.nombre_usuario)}`
                       : `/usuario/${encodeURIComponent(usuario.nombre_usuario)}`
                   }
-                  className="w-full text-center py-4 rounded-xl border border-crema/30 text-crema/80 hover:border-fucsia hover:text-crema font-bold transition-all text-sm"
+                  className="block w-full text-center py-4 rounded-xl border border-crema/30 text-crema/80 hover:border-fucsia hover:text-crema font-bold transition-all text-sm"
                 >
                   👁️ Ver mi perfil público
                 </Link>
