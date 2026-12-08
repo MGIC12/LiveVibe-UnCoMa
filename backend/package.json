@@ -8,7 +8,8 @@
     "dev": "node --watch index.js",
     "seed:demo": "node seed/cargar.js",
     "seed:imagenes": "node seed/cargarImagenes.js",
-    "seed:todo": "node seed/cargar.js && node seed/cargarImagenes.js"
+    "seed:todo": "node seed/cargar.js && node seed/cargarImagenes.js",
+    "seed:comunidad": "node seed/cargarComunidad.js"
   },
   "keywords": [],
   "author": "",

@@ -5,10 +5,14 @@
 const express = require("express");
 const pool = require("../db");
 const { verificarToken, requerirRol } = require("../middleware/auth");
-const { devolverStock, vencerCompras } = require("../utils/compras");
+const {
+  devolverStock,
+  vencerCompras,
+  SELECT_COMPRA,
+} = require("../utils/compras");
+const { reembolsar } = require("../utils/pasarela");
 const {
   avisarCompraNueva,
-  avisarPago,
   avisarCancelacion,
   avisarEnvio,
   avisarSinStock,
@@ -19,20 +23,6 @@ router.use(verificarToken);
 
 const MAX_CANTIDAD = 99;
 const entero = (valor) => /^\d+$/.test(String(valor));
-
-// Las compras se devuelven siempre con el mismo formato, con sus artículos adentro
-const SELECT_COMPRA = `
-  SELECT c.id_compra, c.nombre_usuario, c.nombre_artista, ar.nombre_artistico,
-         c.estado, c.total::float8 AS total, c.fecha, c.fecha_vencimiento,
-         COALESCE((SELECT json_agg(json_build_object(
-                            'id_articulo', i.id_articulo,
-                            'nombre', i.nombre,
-                            'precio_unitario', i.precio_unitario::float8,
-                            'cantidad', i.cantidad) ORDER BY i.nombre)
-                     FROM compra_item i WHERE i.id_compra = c.id_compra),
-                  '[]'::json) AS items
-    FROM compra c
-    JOIN artista ar ON ar.nombre_usuario = c.nombre_artista`;
 
 // GET /api/compras/mias - Compras del fan con sesión
 router.get("/mias", requerirRol("fan"), async (req, res) => {
@@ -285,7 +275,12 @@ function transicion({ quien, desde, hasta, verbo, despues }) {
         id,
         hasta,
       ]);
-      if (hasta === "cancelada") await devolverStock(client, [Number(id)]);
+      // Al cancelar vuelve el stock y, si ya estaba paga, se reembolsa en la misma transacción
+      let reembolso = 0;
+      if (hasta === "cancelada") {
+        await devolverStock(client, [Number(id)]);
+        reembolso = await reembolsar(client, { id_compra: Number(id) });
+      }
 
       await client.query("COMMIT");
 
@@ -294,7 +289,7 @@ function transicion({ quien, desde, hasta, verbo, despues }) {
         [id],
       );
       if (despues) await despues(compras[0]); // el aviso, ya con la compra guardada
-      res.json(compras[0]);
+      res.json({ ...compras[0], reembolso });
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
       console.error(`Error al ${verbo} la compra:`, error);
@@ -304,19 +299,6 @@ function transicion({ quien, desde, hasta, verbo, despues }) {
     }
   };
 }
-
-// PUT /api/compras/:id/pagar - El fan completa el pago (simulado, sin pasarela)
-router.put(
-  "/:id/pagar",
-  requerirRol("fan"),
-  transicion({
-    quien: "comprador",
-    desde: ["pago_pendiente"],
-    hasta: "en_preparacion",
-    verbo: "pagar",
-    despues: avisarPago,
-  }),
-);
 
 // PUT /api/compras/:id/cancelar - El fan cancela mientras no esté en camino
 router.put(

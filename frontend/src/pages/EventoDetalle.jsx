@@ -14,6 +14,8 @@ import MapaEvento from "../components/MapaEvento";
 import SelectorCantidad from "../components/SelectorCantidad";
 import { maximoReservable, textoEntradas } from "../utils/reservas";
 import { EsqueletoEvento } from "../components/Esqueleto";
+import PasarelaPago from "../components/PasarelaPago";
+import { pagarConTarjeta } from "../utils/pagos";
 
 const EventoDetalle = () => {
   const { id } = useParams();
@@ -28,6 +30,8 @@ const EventoDetalle = () => {
 
   const [isReserving, setIsReserving] = useState(false);
   const [reservationSuccess, setReservationSuccess] = useState(false);
+  const [porPagar, setPorPagar] = useState(null);
+  const [pagando, setPagando] = useState(false);
   const [cantidad, setCantidad] = useState(1); // entradas que quiere reservar
   const [reservadas, setReservadas] = useState(1); // entradas de la reserva ya confirmada
   const [errorMessage, setErrorMessage] = useState("");
@@ -109,7 +113,17 @@ const EventoDetalle = () => {
 
       if (response.ok) {
         setReservadas(cantidad);
-        setReservationSuccess(true);
+        if (data.requiere_pago) {
+          // Con entradas de pago, la reserva se confirma recién al pagar
+          setPorPagar({
+            id_reserva: data.reserva.id_reserva,
+            total: data.reserva.total,
+            minutos: data.minutos_para_pagar,
+          });
+          setPagando(true);
+        } else {
+          setReservationSuccess(true);
+        }
       } else {
         setErrorMessage(
           data.error || "Hubo un problema al procesar tu reserva.",
@@ -218,6 +232,32 @@ const EventoDetalle = () => {
         >
           Cancelar evento
         </button>
+      </div>
+    );
+  } else if (porPagar) {
+    acciones = (
+      <div className="flex flex-col items-start gap-3 bg-sol/10 border border-sol rounded-2xl p-4">
+        <p className="font-bold text-sol">
+          ⏳ Reservaste {textoEntradas(reservadas)}: falta el pago
+        </p>
+        <p className="text-sm text-crema/70">
+          Tenés {porPagar.minutos} minutos desde que reservaste. Después las
+          entradas vuelven a estar disponibles.
+        </p>
+        <div className="flex flex-wrap gap-3">
+          <button
+            onClick={() => setPagando(true)}
+            className="font-bold py-3 px-8 rounded-full bg-fucsia hover:bg-chicle text-tinta transition"
+          >
+            Pagar {formatearPrecio(porPagar.total)}
+          </button>
+          <Link
+            to="/mis-reservas"
+            className="font-bold py-3 px-8 rounded-full border border-crema/40 hover:border-crema transition"
+          >
+            Ver mis entradas
+          </Link>
+        </div>
       </div>
     );
   } else if (esDueno) {
@@ -610,6 +650,21 @@ const EventoDetalle = () => {
       </main>
 
       <Footer />
+
+      <PasarelaPago
+        abierto={pagando}
+        total={porPagar?.total ?? 0}
+        resumen={`${textoEntradas(reservadas)} · ${evento?.nombre ?? ""}`}
+        mensajeListo="Tu reserva quedó confirmada."
+        onCerrar={() => setPagando(false)}
+        onPagar={(tarjeta) =>
+          pagarConTarjeta("reserva", porPagar.id_reserva, tarjeta, token)
+        }
+        onListo={() => {
+          setPorPagar(null);
+          setReservationSuccess(true);
+        }}
+      />
     </div>
   );
 };

@@ -159,6 +159,14 @@ CREATE TABLE IF NOT EXISTS reserva (
 ALTER TABLE reserva
   ADD COLUMN IF NOT EXISTS cantidad INT NOT NULL DEFAULT 1 CHECK (cantidad BETWEEN 1 AND 10);
 
+-- Pago de la reserva: queda 'pendiente' hasta que se paga, y si no se paga antes de
+-- fecha_vencimiento se cancela sola y las entradas vuelven al stock.
+-- total = precio de las entradas al reservar (las reservas viejas quedan en 0).
+ALTER TABLE reserva
+  ADD COLUMN IF NOT EXISTS total NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (total >= 0);
+ALTER TABLE reserva
+  ADD COLUMN IF NOT EXISTS fecha_vencimiento TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS notificacion (
   id_notificacion     SERIAL      PRIMARY KEY,
   nombre_destinatario VARCHAR(30) NOT NULL
@@ -179,7 +187,7 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
      WHERE conname = 'notificacion_tipo_check'
-       AND pg_get_constraintdef(oid) LIKE '%nueva_publicacion%'
+       AND pg_get_constraintdef(oid) LIKE '%merch_eliminado%'
   ) THEN
     ALTER TABLE notificacion DROP CONSTRAINT IF EXISTS notificacion_tipo_check;
     ALTER TABLE notificacion ADD CONSTRAINT notificacion_tipo_check
@@ -287,6 +295,34 @@ CREATE TABLE IF NOT EXISTS compra_item (
 );
 
 CREATE INDEX IF NOT EXISTS idx_compra_item_compra ON compra_item (id_compra);
+
+-- Pagos de reservas y de compras de merch. Nunca se guarda el número completo de la
+-- tarjeta ni el código de seguridad: solo la marca y los últimos 4 dígitos.
+-- Cada intento queda registrado (aprobado o rechazado); al cancelar, el aprobado pasa a 'reembolsado'.
+CREATE TABLE IF NOT EXISTS pago (
+  id_pago        SERIAL        PRIMARY KEY,
+  nombre_usuario VARCHAR(50)   NOT NULL
+                 REFERENCES usuario(nombre_usuario) ON DELETE CASCADE,
+  id_reserva     INT           REFERENCES reserva(id_reserva) ON DELETE SET NULL,
+  id_compra      INT           REFERENCES compra(id_compra) ON DELETE SET NULL,
+  monto          NUMERIC(10,2) NOT NULL CHECK (monto >= 0),
+  estado         VARCHAR(12)   NOT NULL
+                 CHECK (estado IN ('aprobado', 'rechazado', 'reembolsado')),
+  proveedor      VARCHAR(20)   NOT NULL DEFAULT 'simulada',
+  referencia     VARCHAR(40),
+  marca          VARCHAR(20),
+  ultimos4       CHAR(4),
+  motivo         VARCHAR(200),
+  fecha          TIMESTAMP     NOT NULL DEFAULT NOW(),
+  CHECK (id_reserva IS NULL OR id_compra IS NULL)
+);
+
+-- Un mismo pedido no puede tener dos pagos aprobados a la vez (doble clic, dos pestañas...)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pago_reserva_aprobado
+  ON pago (id_reserva) WHERE estado = 'aprobado';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pago_compra_aprobado
+  ON pago (id_compra) WHERE estado = 'aprobado';
+CREATE INDEX IF NOT EXISTS idx_pago_usuario ON pago (nombre_usuario, fecha DESC);
 
 -- Géneros favoritos que el fan elige en la bienvenida (los usa el recomendador)
 CREATE TABLE IF NOT EXISTS fan_genero (

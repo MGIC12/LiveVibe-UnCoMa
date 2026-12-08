@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import ImagenArticulo from "./ImagenArticulo";
 import Paginacion from "./Paginacion";
@@ -7,6 +7,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useToast } from "../../context/ToastContext";
 import { useCarrito } from "../../context/CarritoContext";
 import { pedirMerch } from "../utils/merch";
+import { pagarConTarjeta } from "../utils/pagos";
 import { formatearPrecio } from "../utils/formularios";
 import PasarelaPago from "./PasarelaPago";
 
@@ -38,6 +39,8 @@ export default function MerchArtista({ artista }) {
   const [orden, setOrden] = useState("destacados");
   const [soloDisponibles, setSoloDisponibles] = useState(false);
   const [pago, setPago] = useState(null); // { articulo, n } mientras el modal está abierto
+  // La compra creada para este pago: si la tarjeta se rechaza y la persona reintenta, se vuelve a cobrar la misma compra en vez de crear otra
+  const compraPendiente = useRef(null);
 
   // Lo que se muestra: filtrado, ordenado y repartido en páginas
   const filtrados = useMemo(() => {
@@ -110,25 +113,41 @@ export default function MerchArtista({ artista }) {
     }
   }
 
-  // "Comprar ahora" abre la pasarela de pago simulada
+  // "Comprar ahora" abre la pasarela de pago
   function comprarAhora(a) {
-  setPago({ articulo: a, n: cantidadDe(a) });
-}
-
-async function confirmarPago() {
-  const { articulo, n } = pago;
-  try {
-    const [compra] = await pedirMerch("/compras", token, {
-      metodo: "POST",
-      cuerpo: { id_articulo: articulo.id_articulo, cantidad: n },
-    });
-    await pedirMerch(`/compras/${compra.id_compra}/pagar`, token, { metodo: "PUT" });
-    navigate("/mis-compras");
-  } catch (e) {
-    cargar(); // el stock pudo haber cambiado
-    throw e;  // el modal muestra el error
+    compraPendiente.current = null;
+    setPago({ articulo: a, n: cantidadDe(a) });
   }
-}
+
+  // Se reserva la compra (descuenta el stock) y se cobra en el servidor
+  async function pagar(tarjeta) {
+    const { articulo, n } = pago;
+    try {
+      if (!compraPendiente.current) {
+        const [compra] = await pedirMerch("/compras", token, {
+          metodo: "POST",
+          cuerpo: { id_articulo: articulo.id_articulo, cantidad: n },
+        });
+        compraPendiente.current = compra.id_compra;
+      }
+      await pagarConTarjeta("compra", compraPendiente.current, tarjeta, token);
+      compraPendiente.current = null;
+    } catch (e) {
+      cargar(); // el stock pudo haber cambiado
+      throw e; // el modal muestra el error
+    }
+  }
+
+  function cerrarPago() {
+    // Si la tarjeta no pasó, la compra queda con el pago pendiente para pagarla después
+    if (compraPendiente.current) {
+      toast.info(
+        `Tu compra #${compraPendiente.current} quedó con el pago pendiente. Podés pagarla desde Mis compras.`,
+      );
+      compraPendiente.current = null;
+    }
+    setPago(null);
+  }
 
   return (
     <section id="merch" className="space-y-4 scroll-mt-24">
@@ -307,8 +326,10 @@ async function confirmarPago() {
         abierto={!!pago}
         total={pago ? pago.articulo.precio * pago.n : 0}
         resumen={pago ? `${pago.n} × ${pago.articulo.nombre}` : ""}
-        onCerrar={() => setPago(null)}
-        onAprobado={confirmarPago}
+        mensajeListo="Te llevamos a tus compras…"
+        onCerrar={cerrarPago}
+        onPagar={pagar}
+        onListo={() => navigate("/mis-compras")}
       />
     </section>
   );

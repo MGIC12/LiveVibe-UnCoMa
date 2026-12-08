@@ -19,7 +19,9 @@ const limiteRegistro = rateLimit({
   limit: 20,
   standardHeaders: "draft-7",
   legacyHeaders: false,
-  message: mensaje("Se crearon demasiadas cuentas desde esta conexión. Probá más tarde."),
+  message: mensaje(
+    "Se crearon demasiadas cuentas desde esta conexión. Probá más tarde.",
+  ),
 });
 
 // Chatbot: cada consulta gasta cuota de la IA
@@ -28,7 +30,9 @@ const limiteChatbot = rateLimit({
   limit: 15,
   standardHeaders: "draft-7",
   legacyHeaders: false,
-  message: mensaje("Estás escribiendo muy rápido. Esperá un momento y probá de nuevo."),
+  message: mensaje(
+    "Estás escribiendo muy rápido. Esperá un momento y probá de nuevo.",
+  ),
 });
 
 // Recomendaciones y soundtrack también llaman a la IA
@@ -40,4 +44,21 @@ const limiteIA = rateLimit({
   message: mensaje("Demasiadas consultas. Probá de nuevo en un minuto."),
 });
 
-module.exports = { limiteLogin, limiteRegistro, limiteChatbot, limiteIA };
+const limitePagos = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 20,
+  skipSuccessfulRequests: true,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: mensaje(
+    "Demasiados intentos de pago. Esperá unos minutos y probá de nuevo.",
+  ),
+});
+
+module.exports = {
+  limiteLogin,
+  limiteRegistro,
+  limiteChatbot,
+  limiteIA,
+  limitePagos,
+};

@@ -3,8 +3,19 @@ const express = require("express");
 const router = express.Router();
 const pool = require("../db");
 const { verificarToken, requerirRol } = require("../middleware/auth");
-const { notificarSuscriptores, notificarUsuario } = require("../middleware/notificaciones");
-const { MAX_ENTRADAS_POR_RESERVA, leerCantidad, textoEntradas } = require("../utils/reservas");
+const {
+  notificarSuscriptores,
+  notificarUsuario,
+} = require("../middleware/notificaciones");
+const {
+  MAX_ENTRADAS_POR_RESERVA,
+  MINUTOS_PARA_PAGAR,
+  leerCantidad,
+  textoEntradas,
+  vencerReservas,
+  avisarReservaConfirmada,
+} = require("../utils/reservas");
+const { reembolsar } = require("../utils/pasarela");
 
 // ---------- Utilidades ----------
 
@@ -126,7 +137,8 @@ function responderError(error, res) {
 // GET /api/eventos - Catálogo de eventos vigentes (activos y que todavía no ocurrieron)
 // Filtros opcionales por género y ciudad
 // Texto de un parámetro de la consulta (vacío si no vino o no es texto)
-const textoConsulta = (valor) => (typeof valor === "string" ? valor.trim() : "");
+const textoConsulta = (valor) =>
+  typeof valor === "string" ? valor.trim() : "";
 
 // GET /api/eventos/filtros - Géneros y países que existen entre los eventos vigentes,
 // con cuántos eventos tiene cada uno. Los conteos respetan el otro filtro elegido:
@@ -216,10 +228,14 @@ router.get("/", async (req, res) => {
 });
 
 // GET /api/eventos/mios - Historial completo del artista (todos sus eventos)
-router.get("/mios", verificarToken, requerirRol("artista"), async (req, res) => {
-  try {
-    const { rows } = await pool.query(
-      `SELECT e.id_evento, e.nombre, e.genero, e.ciudad, e.pais, e.lugar,
+router.get(
+  "/mios",
+  verificarToken,
+  requerirRol("artista"),
+  async (req, res) => {
+    try {
+      const { rows } = await pool.query(
+        `SELECT e.id_evento, e.nombre, e.genero, e.ciudad, e.pais, e.lugar,
               to_char(e.fecha, 'YYYY-MM-DD') AS fecha,
               to_char(e.hora_apertura, 'HH24:MI') AS hora_apertura,
               e.cant_entradas, e.clasificacion, e.gira, e.estado,
@@ -240,14 +256,15 @@ router.get("/mios", verificarToken, requerirRol("artista"), async (req, res) => 
          LEFT JOIN imagen img ON img.id_imagen = e.id_imagen
         WHERE e.nombre_artista = $1
         ORDER BY e.fecha DESC, e.hora_apertura DESC NULLS LAST, e.id_evento DESC`,
-      [req.user.nombre_usuario, hoyEnArgentina()],
-    );
-    res.json(rows);
-  } catch (error) {
-    console.error("Error al obtener el historial del artista:", error);
-    res.status(500).json({ error: "Error interno del servidor" });
-  }
-});
+        [req.user.nombre_usuario, hoyEnArgentina()],
+      );
+      res.json(rows);
+    } catch (error) {
+      console.error("Error al obtener el historial del artista:", error);
+      res.status(500).json({ error: "Error interno del servidor" });
+    }
+  },
+);
 
 // GET /api/eventos/:id - Detalle de un evento
 router.get("/:id", async (req, res) => {
@@ -301,8 +318,17 @@ router.post("/", verificarToken, requerirRol("artista"), async (req, res) => {
                $4, $5, $6, $7, $8, $9, $10, $11, $3::varchar)
        RETURNING id_evento`,
       [
-        datos.nombre, datos.genero, artista, datos.ciudad, datos.pais, datos.lugar,
-        datos.fecha, datos.hora, datos.cantidad, datos.clasificacion, datos.gira,
+        datos.nombre,
+        datos.genero,
+        artista,
+        datos.ciudad,
+        datos.pais,
+        datos.lugar,
+        datos.fecha,
+        datos.hora,
+        datos.cantidad,
+        datos.clasificacion,
+        datos.gira,
       ],
     );
     const id = rows[0].id_evento;
@@ -336,114 +362,136 @@ router.post("/", verificarToken, requerirRol("artista"), async (req, res) => {
 // ---------- Reservar ----------
 
 // POST /api/eventos/:id/reservar - Un fan reserva una o varias entradas. Body: { cantidad? } (1 por defecto)
-router.post("/:id/reservar", verificarToken, requerirRol("fan"), async (req, res) => {
-  const { id } = req.params;
-  if (!/^\d+$/.test(id)) {
-    return res.status(404).json({ error: "Evento no existe" });
-  }
-  const fan = req.user.nombre_usuario;
-
-  const cantidad = leerCantidad(req.body?.cantidad);
-  if (cantidad === null) {
-    return res
-      .status(400)
-      .json({ error: `Podés reservar entre 1 y ${MAX_ENTRADAS_POR_RESERVA} entradas.` });
-  }
-
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-
-    // Se bloquea el evento: dos reservas simultáneas no pueden pasarse del stock
-    const { rows } = await client.query(
-      `SELECT nombre, nombre_artista, estado, to_char(fecha, 'YYYY-MM-DD') AS fecha
-         FROM evento WHERE id_evento = $1 FOR UPDATE`,
-      [id],
-    );
-    const evento = rows[0];
-
-    if (!evento) {
-      await client.query("ROLLBACK");
+router.post(
+  "/:id/reservar",
+  verificarToken,
+  requerirRol("fan"),
+  async (req, res) => {
+    const { id } = req.params;
+    if (!/^\d+$/.test(id)) {
       return res.status(404).json({ error: "Evento no existe" });
     }
-    if (evento.estado === "cancelado") {
-      await client.query("ROLLBACK");
-      return res.status(409).json({ error: "El evento fue cancelado." });
-    }
-    if (evento.fecha < hoyEnArgentina()) {
-      await client.query("ROLLBACK");
-      return res.status(400).json({ error: "El evento ya ocurrió." });
+    const fan = req.user.nombre_usuario;
+
+    const cantidad = leerCantidad(req.body?.cantidad);
+    if (cantidad === null) {
+      return res
+        .status(400)
+        .json({
+          error: `Podés reservar entre 1 y ${MAX_ENTRADAS_POR_RESERVA} entradas.`,
+        });
     }
 
-    // Reserva nueva, o reactiva una que el fan había cancelado
-    const { rows: reserva } = await client.query(
-      `INSERT INTO reserva (id_evento, nombre_usuario, estado, cantidad)
-       VALUES ($1, $2, 'confirmada', $3)
-       ON CONFLICT (id_evento, nombre_usuario)
-       DO UPDATE SET estado = 'confirmada', cantidad = EXCLUDED.cantidad, fecha_reserva = NOW()
-       WHERE reserva.estado = 'cancelada'
-       RETURNING *`,
-      [id, fan, cantidad],
-    );
-    if (reserva.length === 0) {
-      await client.query("ROLLBACK");
-      return res.status(400).json({ error: "Ya tenés una reserva para este evento." });
-    }
+    const client = await pool.connect();
+    try {
+      // Las reservas sin pagar que vencieron liberan su lugar antes de reservar
+      await vencerReservas();
+      await client.query("BEGIN");
 
-    // Descuenta las entradas, solo si alcanza el stock
-    const { rows: entrada } = await client.query(
-      `UPDATE entrada SET stock = stock - $2
-        WHERE id_evento = $1 AND tipo_acceso = 'General' AND stock >= $2
-        RETURNING stock`,
-      [id, cantidad],
-    );
-    if (entrada.length === 0) {
-      const { rows: resto } = await client.query(
-        "SELECT COALESCE(SUM(stock), 0)::int AS quedan FROM entrada WHERE id_evento = $1 AND tipo_acceso = 'General'",
+      // Se bloquea el evento: dos reservas simultáneas no pueden pasarse del stock
+      const { rows } = await client.query(
+        `SELECT nombre, nombre_artista, estado, to_char(fecha, 'YYYY-MM-DD') AS fecha
+         FROM evento WHERE id_evento = $1 FOR UPDATE`,
         [id],
       );
-      await client.query("ROLLBACK"); // también deshace la reserva recién insertada
-      const quedan = resto[0].quedan;
-      return res.status(409).json({
-        error:
-          quedan === 0
-            ? "Las entradas están agotadas."
-            : `Solo quedan ${quedan} ${quedan === 1 ? "entrada disponible" : "entradas disponibles"}.`,
-      });
-    }
+      const evento = rows[0];
 
-    await client.query("COMMIT");
-
-    // Avisos al artista (después del COMMIT, para no frenar la reserva)
-    if (evento.nombre_artista) {
-      await notificarUsuario(
-        evento.nombre_artista,
-        "nueva_reserva",
-        `${fan} reservó ${textoEntradas(cantidad)} para ${evento.nombre}`,
-        { idEvento: Number(id), origen: fan },
-      );
-      if (entrada[0].stock === 0) {
-        await notificarUsuario(
-          evento.nombre_artista,
-          "entradas_agotadas",
-          `Se agotaron las entradas de ${evento.nombre}`,
-          { idEvento: Number(id) },
-        );
+      if (!evento) {
+        await client.query("ROLLBACK");
+        return res.status(404).json({ error: "Evento no existe" });
       }
-    }
+      if (evento.estado === "cancelado") {
+        await client.query("ROLLBACK");
+        return res.status(409).json({ error: "El evento fue cancelado." });
+      }
+      if (evento.fecha < hoyEnArgentina()) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "El evento ya ocurrió." });
+      }
 
-    res.status(201).json({
-      mensaje: cantidad === 1 ? "Reserva confirmada" : `Reserva confirmada: ${cantidad} entradas`,
-      reserva: reserva[0],
-    });
-  } catch (error) {
-    await client.query("ROLLBACK");
-    console.error("Error al reservar:", error);
-    res.status(500).json({ error: "Error del servidor" });
-  } finally {
-    client.release();
-  }
-});
+      // Reserva nueva, o reactiva una que el fan había cancelado
+      const { rows: reserva } = await client.query(
+        `INSERT INTO reserva (id_evento, nombre_usuario, estado, cantidad)
+       VALUES ($1, $2, 'pendiente', $3)
+       ON CONFLICT (id_evento, nombre_usuario)
+       DO UPDATE SET estado = 'pendiente', cantidad = EXCLUDED.cantidad, fecha_reserva = NOW()
+       WHERE reserva.estado = 'cancelada'
+       RETURNING *`,
+        [id, fan, cantidad],
+      );
+      if (reserva.length === 0) {
+        await client.query("ROLLBACK");
+        return res
+          .status(400)
+          .json({ error: "Ya tenés una reserva para este evento." });
+      }
+
+      // Descuenta las entradas, solo si alcanza el stock
+      const { rows: entrada } = await client.query(
+        `UPDATE entrada SET stock = stock - $2
+        WHERE id_evento = $1 AND tipo_acceso = 'General' AND stock >= $2
+        RETURNING stock, precio::float8 AS precio`,
+        [id, cantidad],
+      );
+      if (entrada.length === 0) {
+        const { rows: resto } = await client.query(
+          "SELECT COALESCE(SUM(stock), 0)::int AS quedan FROM entrada WHERE id_evento = $1 AND tipo_acceso = 'General'",
+          [id],
+        );
+        await client.query("ROLLBACK"); // también deshace la reserva recién insertada
+        const quedan = resto[0].quedan;
+        return res.status(409).json({
+          error:
+            quedan === 0
+              ? "Las entradas están agotadas."
+              : `Solo quedan ${quedan} ${quedan === 1 ? "entrada disponible" : "entradas disponibles"}.`,
+        });
+      }
+
+      // El precio se toma de la entrada en este momento. Con precio, la reserva queda pendiente
+      // hasta que se paga. si es gratis, se confirma enseguida.
+      const total = Math.round(entrada[0].precio * cantidad * 100) / 100;
+      const gratis = total === 0;
+      const { rows: final } = await client.query(
+        `UPDATE reserva
+          SET total = $2::numeric,
+              estado = $3::varchar,
+              fecha_vencimiento = CASE WHEN $3::varchar = 'pendiente'
+                                       THEN NOW() + make_interval(mins => $4::int) END
+        WHERE id_reserva = $1
+        RETURNING *`,
+        [
+          reserva[0].id_reserva,
+          total,
+          gratis ? "confirmada" : "pendiente",
+          MINUTOS_PARA_PAGAR,
+        ],
+      );
+
+      await client.query("COMMIT");
+
+      // Los avisos al artista salen cuando la reserva queda confirmada (acá si es gratis, o al pagar)
+      if (gratis) await avisarReservaConfirmada(final[0].id_reserva);
+
+      res.status(201).json({
+        mensaje: gratis
+          ? cantidad === 1
+            ? "Reserva confirmada"
+            : `Reserva confirmada: ${cantidad} entradas`
+          : `Reserva creada: tenés ${MINUTOS_PARA_PAGAR} minutos para pagarla`,
+        reserva: final[0],
+        requiere_pago: !gratis,
+        minutos_para_pagar: MINUTOS_PARA_PAGAR,
+      });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      console.error("Error al reservar:", error);
+      res.status(500).json({ error: "Error del servidor" });
+    } finally {
+      client.release();
+    }
+  },
+);
 
 // ---------- Editar ----------
 
@@ -457,7 +505,11 @@ router.put("/:id", verificarToken, requerirRol("artista"), async (req, res) => {
   try {
     await client.query("BEGIN");
 
-    const r = await cargarEventoModificable(client, id, req.user.nombre_usuario);
+    const r = await cargarEventoModificable(
+      client,
+      id,
+      req.user.nombre_usuario,
+    );
     if (r.error) {
       await client.query("ROLLBACK");
       return res.status(r.status).json({ error: r.error });
@@ -481,9 +533,12 @@ router.put("/:id", verificarToken, requerirRol("artista"), async (req, res) => {
     const anterior = r.evento;
     const cambios = [];
     if (anterior.fecha !== datos.fecha) cambios.push("la fecha");
-    if ((anterior.hora_apertura ?? null) !== (datos.hora ?? null)) cambios.push("el horario");
-    if (anterior.lugar !== datos.lugar || anterior.ciudad !== datos.ciudad) cambios.push("el lugar");
-    if (Math.abs(entradas[0].precio - datos.precio) >= 0.01) cambios.push("el precio");
+    if ((anterior.hora_apertura ?? null) !== (datos.hora ?? null))
+      cambios.push("el horario");
+    if (anterior.lugar !== datos.lugar || anterior.ciudad !== datos.ciudad)
+      cambios.push("el lugar");
+    if (Math.abs(entradas[0].precio - datos.precio) >= 0.01)
+      cambios.push("el precio");
 
     await client.query(
       `UPDATE evento SET
@@ -493,17 +548,30 @@ router.put("/:id", verificarToken, requerirRol("artista"), async (req, res) => {
          cant_entradas = $9, clasificacion = $10, gira = $11
        WHERE id_evento = $12`,
       [
-        datos.nombre, datos.genero, req.user.nombre_usuario, datos.ciudad, datos.pais,
-        datos.lugar, datos.fecha, datos.hora, datos.cantidad, datos.clasificacion, datos.gira, id,
+        datos.nombre,
+        datos.genero,
+        req.user.nombre_usuario,
+        datos.ciudad,
+        datos.pais,
+        datos.lugar,
+        datos.fecha,
+        datos.hora,
+        datos.cantidad,
+        datos.clasificacion,
+        datos.gira,
+        id,
       ],
     );
 
     // El stock disponible es la nueva capacidad menos lo ya reservado
-    await client.query(`UPDATE entrada SET precio = $1, stock = $2 WHERE id_entrada = $3`, [
-      Math.round(datos.precio * 100) / 100,
-      datos.cantidad - reservadas,
-      entradas[0].id_entrada,
-    ]);
+    await client.query(
+      `UPDATE entrada SET precio = $1, stock = $2 WHERE id_entrada = $3`,
+      [
+        Math.round(datos.precio * 100) / 100,
+        datos.cantidad - reservadas,
+        entradas[0].id_entrada,
+      ],
+    );
 
     await client.query("COMMIT");
 
@@ -529,38 +597,62 @@ router.put("/:id", verificarToken, requerirRol("artista"), async (req, res) => {
 // ---------- Cancelar ----------
 
 // PATCH /api/eventos/:id/cancelar - El artista dueño cancela su evento (antes de su fecha)
-router.patch("/:id/cancelar", verificarToken, requerirRol("artista"), async (req, res) => {
-  const { id } = req.params;
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+router.patch(
+  "/:id/cancelar",
+  verificarToken,
+  requerirRol("artista"),
+  async (req, res) => {
+    const { id } = req.params;
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
 
-    const r = await cargarEventoModificable(client, id, req.user.nombre_usuario);
-    if (r.error) {
+      const r = await cargarEventoModificable(
+        client,
+        id,
+        req.user.nombre_usuario,
+      );
+      if (r.error) {
+        await client.query("ROLLBACK");
+        return res.status(r.status).json({ error: r.error });
+      }
+
+      await client.query(
+        "UPDATE evento SET estado = 'cancelado' WHERE id_evento = $1",
+        [id],
+      );
+
+      // Si el artista cancela el show, a quienes ya pagaron se les reembolsa y las
+      // reservas que estaban por pagarse se cancelan
+      const { rows: afectadas } = await client.query(
+        `UPDATE reserva
+          SET estado = CASE WHEN estado = 'pendiente' THEN 'cancelada' ELSE estado END
+        WHERE id_evento = $1 AND estado IN ('pendiente', 'confirmada')
+        RETURNING id_reserva`,
+        [id],
+      );
+      for (const a of afectadas)
+        await reembolsar(client, { id_reserva: a.id_reserva });
+
+      await client.query("COMMIT");
+
+      // Se avisa a los fans con novedades activas y a quienes tienen una reserva
+      await notificarSuscriptores(
+        req.user.nombre_usuario,
+        "evento_cancelado",
+        Number(id),
+        `canceló el evento ${r.evento.nombre}`,
+        true,
+      );
+
+      res.json({ id_evento: Number(id), estado: "cancelado" });
+    } catch (error) {
       await client.query("ROLLBACK");
-      return res.status(r.status).json({ error: r.error });
+      responderError(error, res);
+    } finally {
+      client.release();
     }
-
-    await client.query("UPDATE evento SET estado = 'cancelado' WHERE id_evento = $1", [id]);
-
-    await client.query("COMMIT");
-
-    // Se avisa a los fans con novedades activas y a quienes tienen una reserva
-    await notificarSuscriptores(
-      req.user.nombre_usuario,
-      "evento_cancelado",
-      Number(id),
-      `canceló el evento ${r.evento.nombre}`,
-      true,
-    );
-
-    res.json({ id_evento: Number(id), estado: "cancelado" });
-  } catch (error) {
-    await client.query("ROLLBACK");
-    responderError(error, res);
-  } finally {
-    client.release();
-  }
-});
+  },
+);
 
 module.exports = router;

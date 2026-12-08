@@ -152,7 +152,12 @@ const Chatbot = () => {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        marcar({ estado: "listo" });
+        // Con entradas de pago la reserva queda pendiente: se paga desde Mis entradas
+        marcar(
+          data.requiere_pago
+            ? { estado: "por_pagar", minutos: data.minutos_para_pagar }
+            : { estado: "listo" },
+        );
       } else {
         marcar({ estado: "error", error: data.error || "No se pudo reservar." });
       }
@@ -245,6 +250,13 @@ const Chatbot = () => {
                         ✅ ¡Reserva confirmada!{" "}
                         <Link to="/mis-reservas" className="underline">
                           Ver mis entradas
+                        </Link>
+                      </p>
+                    ) : a.estado === "por_pagar" ? (
+                      <p className="mt-2 text-amber-300">
+                        ⏳ Reserva creada: falta pagarla (tenés {a.minutos} minutos).{" "}
+                        <Link to="/mis-reservas" className="underline font-semibold">
+                          Pagar en Mis entradas
                         </Link>
                       </p>
                     ) : (

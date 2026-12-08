@@ -9,6 +9,7 @@ const iaRoutes = require("./routes/ia");
 const { limiteLogin, limiteRegistro } = require("./middleware/limites");
 const { sincronizarInsigniasSeguro } = require("./utils/insignias");
 const { vencerComprasSeguro } = require("./utils/compras");
+const { vencerReservasSeguro } = require("./utils/reservas");
 // Sin esta clave no se pueden firmar ni verificar sesiones: mejor no arrancar
 if (!process.env.JWT_SECRET) {
   console.error("Falta JWT_SECRET en backend/.env (ver .env.example). El servidor no puede iniciar.");
@@ -69,6 +70,8 @@ app.use("/api/carrito", require("./routes/carrito"));
 
 app.use("/api/compras", require("./routes/compras"));
 
+app.use("/api/pagos", require("./routes/pagos"));
+
 // Crear las tablas antes de empezar a escuchar
 initDb()
   .then(() => {
@@ -78,6 +81,9 @@ initDb()
     // Merch: las compras con el pago vencido se cancelan y devuelven el stock
     vencerComprasSeguro();
     setInterval(vencerComprasSeguro, 10 * 60 * 1000);
+    // Reservas: las que no se pagaron a tiempo se cancelan y devuelven las entradas
+    vencerReservasSeguro();
+    setInterval(vencerReservasSeguro, 60 * 1000);
 
     app.listen(port, () =>
       console.log(`Servidor escuchando en el puerto ${port}`),
