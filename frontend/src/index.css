@@ -1,1 +1,98 @@
 @import "tailwindcss";
+
+/* ---------- Paleta LiveVibe (graffiti) ---------- */
+@theme {
+  --color-tinta: #0f0d14; /* fondo principal y texto sobre colores vivos */
+  --color-crema: #fff4e3; /* texto sobre fondo oscuro */
+  --color-fucsia: #ff2e93; /* primario: botones */
+  --color-sol: #ffc62e; /* precios, estrellas, destacados */
+  --color-cielo: #3db4f2; /* links, íconos y hover */
+  --color-mandarina: #ff7a1a; /* tags y detalles de energía */
+  --color-chicle: #ff9acb; /* fondos suaves y recomendaciones */
+}
+
+/* ---------- Base global ---------- */
+@layer base {
+  html {
+    color-scheme: dark; /* inputs de fecha, scrollbars y menús nativos en oscuro */
+  }
+
+  body {
+    @apply bg-tinta text-crema;
+  }
+
+  ::selection {
+    @apply bg-fucsia text-tinta;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-cielo);
+    outline-offset: 2px;
+  }
+
+  option {
+    background-color: var(--color-tinta);
+    color: var(--color-crema);
+  }
+}
+
+/* ---------- Lo que ya tenían ---------- */
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Animación de scroll infinito suave */
+@keyframes infinite-scroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-infinite-scroll {
+  animation: infinite-scroll 30s linear infinite;
+  width: max-content;
+}
+
+.animate-infinite-scroll:hover {
+  animation-play-state: paused;
+}
+
+@keyframes toast-entrada {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes corazon-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.35);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.corazon-pop {
+  animation: corazon-pop 0.35s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .corazon-pop {
+    animation: none;
+  }
+}
